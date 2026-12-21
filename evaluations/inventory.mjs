@@ -1,0 +1,51 @@
+import fs from "node:fs/promises";
+import {Workbook,SpreadsheetFile,FileBlob} from "@oai/artifact-tool";
+import assert from "node:assert/strict";
+const wb=Workbook.create({defaultFont:"Helvetica Neue"});
+const sheet=wb.worksheets.add("Inventory");
+sheet.showGridLines=false;
+const cell=a=>sheet.getRange(a);
+cell("A1").format.columnWidth=2;
+cell("B2:E8").format.font={name:"Helvetica Neue",size:10,color:"#17394E"};
+cell("B2:E8").format.verticalAlignment="center";
+cell("B2:E8").format.rowHeight=20;
+cell("B2").format.columnWidth=34;
+cell("C5:E8").format.columnWidth=18;
+cell("B2").values=[["Stock change by warehouse"]];
+cell("B2").format.font={name:"Helvetica Neue",bold:true,size:14,color:"#143C51"};
+cell("B2").format.rowHeight=28;
+cell("B2:E2").format.borders={bottom:{style:"thin",color:"#A3C8CF"}};
+cell("B3").values=[["Inventory"]];
+cell("B5:E5").values=[["Warehouse","Opening boxes","Closing boxes","Change in boxes"]];
+cell("B5:E5").format.fill="#D6E9EB";
+cell("B5:E5").format.font.bold=true;
+cell("B5:E5").format.horizontalAlignment="center";
+cell("B6:D8").values=[["North",38,65],["South",86,49],["West",12,12]];
+cell("C6:D8").format.fill="#FFF1C8";
+cell("C6:E8").format.horizontalAlignment="right";
+cell("C6:E8").setNumberFormat("#,##0");
+cell("E6:E8").format.font.bold=true;
+cell("E6:E8").format.fill="#EDF6F4";
+for(let i=6;i<=8;i++)cell("E"+i).formulas=[['=IF(COUNT(C'+i+':D'+i+')=2,D'+i+'-C'+i+',"Missing input")']];
+wb.recalculate();
+if(process.argv.includes("--wrong")){
+  cell("D7").values=[[50]];
+  wb.recalculate();
+  await fs.mkdir("wrong",{recursive:true});
+  await (await SpreadsheetFile.exportXlsx(wb)).save("wrong/inventory.xlsx");
+  process.exit(0);
+}
+await fs.mkdir("book",{recursive:true});
+const path="book/inventory.xlsx";
+await (await SpreadsheetFile.exportXlsx(wb)).save(path);
+const saved=await SpreadsheetFile.importXlsx(await FileBlob.load(path));
+const s=saved.worksheets.getItem("Inventory");
+console.log((await saved.inspect({kind:"table",range:"Inventory!B5:E8",include:"values,formulas",tableMaxRows:4,tableMaxCols:4})).ndjson);
+console.log((await saved.inspect({kind:"match",searchTerm:"#REF!|#DIV/0!|#VALUE!|#NAME|#N/A|#NUM!|#NULL!|#SPILL!|#CALC!",options:{useRegex:true,maxResults:20}})).ndjson);
+const preview=await saved.render({sheetName:"Inventory",range:"A1:F9",scale:1.2,format:"png"});
+await fs.writeFile("preview.png",new Uint8Array(await preview.arrayBuffer()));
+for(const [value,expected] of [[0,65],[null,"Missing input"],[38,27]]){
+ s.getRange("C6").values=[[value]];
+ saved.recalculate();
+ assert.equal(s.getRange("E6").values[0][0],expected);
+}
